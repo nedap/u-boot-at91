@@ -573,9 +573,12 @@ int fs_size(const char *filename, loff_t *size)
 }
 
 #if CONFIG_IS_ENABLED(LMB)
-/* Check if a file may be read to the given address */
+/*
+ * Check if a file may be read to the given address. On success *len is the
+ * number of bytes to read, 0 for none.
+ */
 static int fs_read_lmb_check(const char *filename, ulong addr, loff_t offset,
-			     loff_t len, struct fstype_info *info)
+			     loff_t *len, struct fstype_info *info)
 {
 	int ret;
 	loff_t size;
@@ -587,18 +590,23 @@ static int fs_read_lmb_check(const char *filename, ulong addr, loff_t offset,
 		return ret;
 	if (offset >= size) {
 		/* offset >= EOF, no bytes will be written */
+		*len = 0;
 		return 0;
 	}
 	read_len = size - offset;
 
 	/* limit to 'len' if it is smaller */
-	if (len && len < read_len)
-		read_len = len;
+	if (*len && *len < read_len)
+		read_len = *len;
 
 	lmb_dump_all();
 
-	if (!lmb_alloc_addr(addr, read_len, LMB_NONE))
+	/* the end has to fit in an address too */
+	if (read_len - 1 <= (phys_addr_t)-1 - addr &&
+	    !lmb_alloc_addr(addr, read_len, LMB_NONE)) {
+		*len = read_len;
 		return 0;
+	}
 
 	log_err("** Reading file would overwrite reserved memory **\n");
 	return -ENOSPC;
@@ -614,9 +622,14 @@ static int _fs_read(const char *filename, ulong addr, loff_t offset, loff_t len,
 
 #if CONFIG_IS_ENABLED(LMB)
 	if (do_lmb_check) {
-		ret = fs_read_lmb_check(filename, addr, offset, len, info);
+		ret = fs_read_lmb_check(filename, addr, offset, &len, info);
 		if (ret)
 			return ret;
+		if (!len) {
+			*actread = 0;
+			fs_close();
+			return 0;
+		}
 	}
 #endif
 
