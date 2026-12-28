@@ -43,7 +43,7 @@ DECLARE_GLOBAL_DATA_PTR;
 static const struct legacy_img_hdr *image_get_ramdisk(ulong rd_addr, u8 arch,
 						      int verify)
 {
-	const struct legacy_img_hdr *rd_hdr = (const struct legacy_img_hdr *)rd_addr;
+	const struct legacy_img_hdr *rd_hdr = map_sysmem(rd_addr, 0);
 
 	if (!image_check_magic(rd_hdr)) {
 		puts("Bad Magic Number\n");
@@ -379,7 +379,7 @@ static int select_ramdisk(struct bootm_headers *images, const char *select, u8 a
 			if (!rd_hdr)
 				return -ENOENT;
 
-			*rd_datap = image_get_data(rd_hdr);
+			*rd_datap = map_to_sysmem((void *)image_get_data(rd_hdr));
 			*rd_lenp = image_get_data_size(rd_hdr);
 			done = true;
 		}
