@@ -15,6 +15,7 @@
 #include <div64.h>
 #include <env.h>
 #include <exports.h>
+#include <image.h>
 #include <led.h>
 #include <malloc.h>
 #include <memalign.h>
@@ -627,8 +628,11 @@ int ubi_volume_read(char *volume, char *buf, loff_t offset, size_t size)
 		len = size > tbuf_size ? tbuf_size : size;
 	} while (size);
 
-	if (!size)
+	if (!size) {
 		env_set_hex("filesize", len_read);
+		if (IS_ENABLED(CONFIG_BOOTM_SIGNED_OR_FLASH))
+			image_flash_ram_add(buf - len_read, len_read);
+	}
 
 	free(tbuf);
 	return err;

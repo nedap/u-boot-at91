@@ -13,6 +13,7 @@
 
 #include <env.h>
 #include <gzip.h>
+#include <image.h>
 #include <log.h>
 #include <malloc.h>
 #include <memalign.h>
@@ -987,6 +988,8 @@ int ubifs_load(char *filename, unsigned long addr, u32 size)
 	err = ubifs_read(filename, (void *)(uintptr_t)addr, 0, size, &actread);
 	if (err == 0) {
 		env_set_hex("filesize", actread);
+		if (IS_ENABLED(CONFIG_BOOTM_SIGNED_OR_FLASH))
+			image_flash_ram_add((void *)(uintptr_t)addr, actread);
 		printf("Done\n");
 	}
 

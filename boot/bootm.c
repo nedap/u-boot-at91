@@ -243,7 +243,8 @@ static int boot_get_kernel(const char *addr_fit, struct bootm_headers *images,
 static int bootm_start(void)
 {
 	memset((void *)&images, 0, sizeof(images));
-	images.verify = env_get_yesno("verify");
+	images.verify = IS_ENABLED(CONFIG_BOOTM_SIGNED_OR_FLASH) ||
+			env_get_yesno("verify");
 
 	bootstage_mark_name(BOOTSTAGE_ID_BOOTM_START, "bootm_start");
 	images.state = BOOTM_STATE_START;

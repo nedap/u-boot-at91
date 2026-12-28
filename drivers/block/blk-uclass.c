@@ -8,6 +8,7 @@
 
 #include <blk.h>
 #include <dm.h>
+#include <image.h>
 #include <log.h>
 #include <malloc.h>
 #include <part.h>
@@ -437,6 +438,10 @@ long blk_read(struct udevice *dev, lbaint_t start, lbaint_t blkcnt, void *buf)
 
 	if (!ops->read)
 		return -ENOSYS;
+
+	/* Before the cache: a cached block came from the device too */
+	if (IS_ENABLED(CONFIG_BOOTM_SIGNED_OR_FLASH))
+		image_flash_ram_forget();
 
 	if (blkcache_read(desc->uclass_id, desc->devnum,
 			  start, blkcnt, desc->blksz, buf))

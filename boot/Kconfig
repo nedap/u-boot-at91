@@ -105,6 +105,21 @@ config FIT_SIGNATURE_MAX_SIZE
 	  device memory. Assure this size does not extend past expected storage
 	  space.
 
+config BOOTM_SIGNED_OR_FLASH
+	bool "Boot only a signed configuration, or a uImage read from flash"
+	depends on FIT_SIGNATURE && LEGACY_IMAGE_FORMAT && CMD_UBI && CMD_UBIFS && !SPL
+	depends on !ANDROID_BOOT_IMAGE
+	help
+	  For a board that still boots uImages from its own flash, but must
+	  start nothing unsigned from a USB stick. A uImage, as a kernel or an
+	  initrd, is accepted only from RAM that "ubi read" or "ubifsload"
+	  filled after the last read from a block device. The environment
+	  variable "verify" is ignored, and "<addr>:<subimage>", which skips
+	  the configuration signature, is read as "<addr>".
+
+	  It does not check what bootz, go, bootelf, source and the like start:
+	  leave those out.
+
 config FIT_RSASSA_PSS
 	bool "Support rsassa-pss signature scheme of FIT image contents"
 	depends on FIT_SIGNATURE

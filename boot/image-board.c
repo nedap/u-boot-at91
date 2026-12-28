@@ -234,6 +234,43 @@ ulong genimg_get_kernel_addr(char * const img_addr)
 					  &fit_uname_kernel);
 }
 
+/* RAM filled from flash since the last block device read: a kernel and an initrd */
+static struct {
+	const void *buf;
+	size_t len;
+} flash_ram[2];
+
+void image_flash_ram_add(const void *buf, size_t len)
+{
+	flash_ram[1] = flash_ram[0];
+	flash_ram[0].buf = buf;
+	flash_ram[0].len = len;
+}
+
+void image_flash_ram_forget(void)
+{
+	memset(flash_ram, 0, sizeof(flash_ram));
+}
+
+static bool image_in_flash_ram(const struct legacy_img_hdr *hdr)
+{
+	const size_t hdr_len = image_get_header_size();
+	ulong start = (ulong)hdr;
+	int i;
+
+	for (i = 0; i < ARRAY_SIZE(flash_ram); i++) {
+		ulong off = start - (ulong)flash_ram[i].buf;
+		size_t len = flash_ram[i].len;
+
+		if (start >= (ulong)flash_ram[i].buf && off < len &&
+		    len - off >= hdr_len &&
+		    image_get_data_size(hdr) <= len - off - hdr_len)
+			return true;
+	}
+
+	return false;
+}
+
 /**
  * genimg_get_format - get image format type
  * @img_addr: image start address
@@ -254,8 +291,13 @@ int genimg_get_format(const void *img_addr)
 		const struct legacy_img_hdr *hdr;
 
 		hdr = (const struct legacy_img_hdr *)img_addr;
-		if (image_check_magic(hdr))
-			return IMAGE_FORMAT_LEGACY;
+		if (image_check_magic(hdr)) {
+			if (!IS_ENABLED(CONFIG_BOOTM_SIGNED_OR_FLASH) ||
+			    image_in_flash_ram(hdr))
+				return IMAGE_FORMAT_LEGACY;
+			puts("Refused: a uImage must come from flash\n");
+			return IMAGE_FORMAT_INVALID;
+		}
 	}
 	if (CONFIG_IS_ENABLED(FIT) || CONFIG_IS_ENABLED(OF_LIBFDT)) {
 		if (!fdt_check_header(img_addr))
