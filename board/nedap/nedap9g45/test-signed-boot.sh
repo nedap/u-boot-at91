@@ -151,9 +151,10 @@ uimage ramdisk EVIL stick-initrd.img
 dd if=/dev/zero of=stick bs=1M count=16 2>/dev/null
 mkfs.vfat stick > /dev/null
 mcopy -i stick ./*.itb ./*.img GOOD.bin ::/
+mkdir -p directory
+mcopy -s -i stick directory ::/
 
-# A second stick, with a file larger than the RAM of the sandbox. The clusters of a stick
-# this size are too large for the block cache, so the other files stay on the small one.
+# A second stick, with a file larger than the RAM of the sandbox.
 truncate -s 256M large.bin
 truncate -s 300M large-stick
 mkfs.vfat large-stick > /dev/null
@@ -239,6 +240,8 @@ check GOOD GOOD 'whole file, more than the file, and from its end' \
 	"$(stick $K signed.itb) && setenv size \${filesize} &&
 	$(stick $K signed.itb) 100000 && test \${filesize} = \${size} &&
 	$(stick $K unsigned.itb) 0 \${size} && test \${filesize} = 0 && $(boot $K)"
+check GOOD GOOD 'a directory does not load' \
+	"if $(stick $K directory); then echo READ; else $(stick $K signed.itb) && $(boot $K); fi"
 
 # Flash, as boot_flash and osmigrate_recovery_boot read it
 check GOOD GOOD 'uImage from flash' "$(flash $F fpga) && $(flash $K kernel_a) && $(boot $K)"
