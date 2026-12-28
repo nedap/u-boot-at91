@@ -575,7 +575,7 @@ int fs_size(const char *filename, loff_t *size)
 #if CONFIG_IS_ENABLED(LMB)
 /*
  * Check if a file may be read to the given address. On success *len is the
- * number of bytes to read, 0 for none.
+ * number of bytes to read, never 0.
  */
 static int fs_read_lmb_check(const char *filename, ulong addr, loff_t offset,
 			     loff_t *len, struct fstype_info *info)
@@ -588,12 +588,8 @@ static int fs_read_lmb_check(const char *filename, ulong addr, loff_t offset,
 	ret = info->size(filename, &size);
 	if (ret)
 		return ret;
-	if (offset >= size) {
-		/* offset >= EOF, no bytes will be written */
-		*len = 0;
-		return 0;
-	}
-	read_len = size - offset;
+	/* at or past the end, one byte lets the file system give its own answer */
+	read_len = offset < size ? size - offset : 1;
 
 	/* limit to 'len' if it is smaller */
 	if (*len && *len < read_len)
@@ -625,11 +621,6 @@ static int _fs_read(const char *filename, ulong addr, loff_t offset, loff_t len,
 		ret = fs_read_lmb_check(filename, addr, offset, &len, info);
 		if (ret)
 			return ret;
-		if (!len) {
-			*actread = 0;
-			fs_close();
-			return 0;
-		}
 	}
 #endif
 
