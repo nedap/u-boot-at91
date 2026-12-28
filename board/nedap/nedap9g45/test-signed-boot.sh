@@ -90,17 +90,18 @@ uimage() # <type> <payload> <file>
 	"$tools/mkimage" -A sandbox -O linux -T "$1" -C none -a 0x4000000 -e 0x4000000 \
 		-n "$2" -d "$2.bin" "$3" > /dev/null
 }
-fit() # <payload> <file> [key directory]
+fit() # <payload> <file> [key directory] [type: kernel or ramdisk]
 {
+	type=${4:-kernel}
 	cat > fit.its <<END
 /dts-v1/;
 / {
-	description = "kernel";
+	description = "$type";
 	#address-cells = <1>;
 	images {
-		kernel-1 {
+		$type-1 {
 			data = /incbin/("$1.bin");
-			type = "kernel"; arch = "sandbox"; os = "linux"; compression = "none";
+			type = "$type"; arch = "sandbox"; os = "linux"; compression = "none";
 			load = <0x4000000>; entry = <0x4000000>;
 			hash-1 { algo = "sha256"; };
 		};
@@ -108,9 +109,9 @@ fit() # <payload> <file> [key directory]
 	configurations {
 		default = "conf-1";
 		conf-1 {
-			kernel = "kernel-1";
+			$type = "$type-1";
 			signature-1 {
-				algo = "sha256,rsa4096"; key-name-hint = "v1"; sign-images = "kernel";
+				algo = "sha256,rsa4096"; key-name-hint = "v1"; sign-images = "$type";
 			};
 		};
 	};
@@ -126,6 +127,8 @@ payload RAMDISK
 fit GOOD signed.itb ours
 fit EVIL unsigned.itb
 fit EVIL otherkey.itb theirs
+fit RAMDISK signed-initrd.itb ours ramdisk
+fit EVIL unsigned-initrd.itb '' ramdisk
 # One byte of the signed kernel changed.
 cp signed.itb changed.itb
 offset=$(grep -abo GOOD signed.itb | head -n 1 | cut -d: -f1)
@@ -149,6 +152,13 @@ dd if=/dev/zero of=stick bs=1M count=16 2>/dev/null
 mkfs.vfat stick > /dev/null
 mcopy -i stick ./*.itb ./*.img GOOD.bin ::/
 
+# A second stick, with a file larger than the RAM of the sandbox. The clusters of a stick
+# this size are too large for the block cache, so the other files stay on the small one.
+truncate -s 256M large.bin
+truncate -s 300M large-stick
+mkfs.vfat large-stick > /dev/null
+mcopy -i large-stick large.bin ::/
+
 ubifs=
 if command -v mkfs.ubifs > /dev/null; then
 	mkdir -p rootfs
@@ -168,7 +178,7 @@ setup="setenv mtdids nand0=nand0; setenv mtdparts mtdparts=nand0:-(rootfs); ubi 
 	host load hostfs - 1000000 GOOD.bin; ubi create fpga 8000 static;
 	ubi write 0x11001000 fpga \${filesize};
 	ubi create empty 8000 static; $ubifs
-	mw.b 1000000 0 400000; host load hostfs - 3000000 u-boot.dtb; host bind 0 stick;"
+	mw.b 1000000 0 400000; host load hostfs - 3000000 u-boot.dtb; host bind 0 stick; host bind 1 large-stick;"
 stick() { echo "fatload host 0:0 $1 /$2"; }
 flash() { echo "ubi read 0x1$(printf %07x $((0x$1 + 0x1000))) $2"; }
 K=1000000 I=2000000 F=800000
@@ -216,6 +226,19 @@ check refused EVIL 'uImage' "$(stick $K stick.img) && $(boot $K)"
 check refused EVIL 'uImage, verify=n' "setenv verify n; $(stick $K stick.img) && $(boot $K)"
 check refused GOOD 'signed kernel, initrd not ours' \
 	"$(stick $K signed.itb) && $(stick $I stick-initrd.img) && $(boot $K $I)"
+
+check GOOD GOOD 'signed kernel, signed FIT as initrd' \
+	"$(stick $K signed.itb) && $(stick $I signed-initrd.itb) && $(boot $K $I)"
+check refused GOOD 'signed kernel, unsigned FIT as initrd, verify=n' \
+	"setenv verify n; $(stick $K signed.itb) && $(stick $I unsigned-initrd.itb) && $(boot $K $I)"
+
+# The size of what is read
+check GOOD GOOD 'file larger than the RAM is not read' \
+	"if fatload host 1:0 $K /large.bin; then echo READ; else $(stick $K signed.itb) && $(boot $K); fi"
+check GOOD GOOD 'whole file, more than the file, and from its end' \
+	"$(stick $K signed.itb) && setenv size \${filesize} &&
+	$(stick $K signed.itb) 100000 && test \${filesize} = \${size} &&
+	$(stick $K unsigned.itb) 0 \${size} && test \${filesize} = 0 && $(boot $K)"
 
 # Flash, as boot_flash and osmigrate_recovery_boot read it
 check GOOD GOOD 'uImage from flash' "$(flash $F fpga) && $(flash $K kernel_a) && $(boot $K)"
