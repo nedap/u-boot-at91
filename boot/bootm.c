@@ -65,7 +65,7 @@ __weak void board_quiesce_devices(void)
  */
 static struct legacy_img_hdr *image_get_kernel(ulong img_addr, int verify)
 {
-	struct legacy_img_hdr *hdr = (struct legacy_img_hdr *)img_addr;
+	struct legacy_img_hdr *hdr = map_sysmem(img_addr, 0);
 
 	if (!image_check_magic(hdr)) {
 		puts("Bad Magic Number\n");
@@ -161,14 +161,14 @@ static int boot_get_kernel(const char *addr_fit, struct bootm_headers *images,
 		switch (image_get_type(hdr)) {
 		case IH_TYPE_KERNEL:
 		case IH_TYPE_KERNEL_NOLOAD:
-			*os_data = image_get_data(hdr);
+			*os_data = map_to_sysmem((void *)image_get_data(hdr));
 			*os_len = image_get_data_size(hdr);
 			break;
 		case IH_TYPE_MULTI:
 			image_multi_getimg(hdr, 0, os_data, os_len);
 			break;
 		case IH_TYPE_STANDALONE:
-			*os_data = image_get_data(hdr);
+			*os_data = map_to_sysmem((void *)image_get_data(hdr));
 			*os_len = image_get_data_size(hdr);
 			break;
 		default:
@@ -323,7 +323,7 @@ static int bootm_find_os(const char *cmd_name, const char *addr_fit)
 		images.os.comp = image_get_comp(os_hdr);
 		images.os.os = image_get_os(os_hdr);
 
-		images.os.end = image_get_image_end(os_hdr);
+		images.os.end = map_to_sysmem((void *)image_get_image_end(os_hdr));
 		images.os.load = image_get_load(os_hdr);
 		images.os.arch = image_get_arch(os_hdr);
 		break;
