@@ -631,6 +631,21 @@ ulong genimg_get_kernel_addr_fit(const char *const img_addr,
 
 ulong genimg_get_kernel_addr(char * const img_addr);
 int genimg_get_format(const void *img_addr);
+
+/**
+ * image_flash_ram_add() - Note that RAM was filled from flash
+ *
+ * With CONFIG_BOOTM_SIGNED_OR_FLASH a uImage is accepted only from the last two
+ * of these regions.
+ *
+ * @buf: Start of the RAM
+ * @len: Number of bytes read from flash
+ */
+void image_flash_ram_add(const void *buf, size_t len);
+
+/** image_flash_ram_forget() - Forget those regions, on a block device read */
+void image_flash_ram_forget(void);
+
 int genimg_has_config(struct bootm_headers *images);
 
 /**

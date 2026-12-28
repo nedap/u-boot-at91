@@ -114,6 +114,10 @@ int fit_parse_conf(const char *spec, ulong addr_curr,
 int fit_parse_subimage(const char *spec, ulong addr_curr,
 		ulong *addr, const char **image_name)
 {
+	/* A subimage picked by name is not covered by the configuration signature */
+	if (IS_ENABLED(CONFIG_BOOTM_SIGNED_OR_FLASH))
+		return 0;
+
 	return fit_parse_spec(spec, ':', addr_curr, addr, image_name);
 }
 #endif /* !USE_HOSTCC */
