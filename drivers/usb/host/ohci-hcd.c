@@ -1488,6 +1488,34 @@ static urb_priv_t *ohci_alloc_urb(struct usb_device *dev, unsigned long pipe,
 	return urb;
 }
 
+/* take an unfinished URB back from the controller, so it can be freed */
+static void urb_dequeue(ohci_t *ohci, urb_priv_t *urb)
+{
+	volatile ed_t *ed = urb->ed;
+	int i;
+
+	/* an interrupt ED stays linked between transfers, skipping it is enough */
+	if (ed->state == ED_OPER && ed->type != PIPE_INTERRUPT)
+		ep_unlink(ohci, urb->ed);
+	else
+		ed->hwINFO |= m32_swap(OHCI_ED_SKIP);
+	flush_dcache_ed(ed);
+
+	/*
+	 * The controller is done with the ED at the next frame, 1 ms at most.
+	 * TDs it finished can come back in two lists, one frame apart.
+	 */
+	for (i = 0; i < 2; i++) {
+		mdelay(2);
+		hc_interrupt(ohci);
+	}
+
+	/* drop the TDs that are left, keep the data toggle */
+	invalidate_dcache_ed(ed);
+	ed->hwHeadP = ed->hwTailP | (ed->hwHeadP & m32_swap(0x2));
+	flush_dcache_ed(ed);
+}
+
 static int submit_common_msg(ohci_t *ohci, struct usb_device *dev,
 		unsigned long pipe, void *buffer, int transfer_len,
 		struct devrequest *setup, int interval)
@@ -1561,11 +1589,13 @@ static int submit_common_msg(ohci_t *ohci, struct usb_device *dev,
 			if (!usb_pipeint(pipe))
 				err("CTL:TIMEOUT ");
 			dbg("submit_common_msg: TO status %x\n", stat);
-			urb->finished = 1;
 			stat = USB_ST_CRC_ERR;
 			break;
 		}
 	}
+
+	if (!urb->finished)
+		urb_dequeue(ohci, urb);
 
 	dev->status = stat;
 	dev->act_len = urb->actual_length;
