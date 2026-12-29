@@ -270,6 +270,8 @@ check refused EVIL 'stick file still in RAM, empty slot' \
 	"$(stick $K stick.img); $(flash $F fpga); $(flash $K empty) && $(boot $K)"
 check refused GOOD 'stick file still in RAM, only its header read from flash' \
 	"$(stick $K flash.img); $(flash $K kernel_a) 40 && $(boot $K)"
+check refused GOOD 'stick file still in RAM, half its header read from flash' \
+	"$(stick $K flash.img); $(flash $K kernel_a) 20 && $(boot $K)"
 check refused GOOD 'kernel from flash, stick initrd still in RAM' \
 	"$(stick $I stick-initrd.img); $(flash $K kernel_a) && $(boot $K $I)"
 check refused EVIL 'stick file over a flash read, from the block cache' \
