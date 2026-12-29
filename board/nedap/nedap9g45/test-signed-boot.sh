@@ -5,8 +5,9 @@
 # NAND and a FAT stick: what starts, and what is refused. The sandbox stops at
 # the jump into the kernel.
 #
-# Every case also runs in a second build without CONFIG_BOOTM_SIGNED_OR_FLASH,
-# against its own expectation, so a case that cannot fail shows up.
+# Every case also runs in a second build without CONFIG_BOOTM_SIGNED_OR_FLASH and
+# CONFIG_FIT_REQUIRE_CONFIG_SIGS, against its own expectation, so a case that
+# cannot fail shows up.
 #
 # Usage: test-signed-boot.sh [work directory]
 # Needs what builds U-Boot, plus openssl, mkfs.vfat and mcopy. With mkfs.ubifs it also
@@ -25,7 +26,7 @@ cat > "$work/include/asm/atomic.h" <<'END'
 #include <asm-generic/atomic.h>
 END
 
-build() # <name> <BOOTM_SIGNED_OR_FLASH: -e or -d>
+build() # <name> <the two options: -e or -d>
 {
 	out="$work/$1"
 	mkdir -p "$out"
@@ -35,7 +36,8 @@ build() # <name> <BOOTM_SIGNED_OR_FLASH: -e or -d>
 		grep -vE 'BOOTSTD|MMC' "$src/configs/nedap9g45_signed_boot.config" >> "$out/.config"
 		"$src/scripts/config" --file "$out/.config" -e CMD_UBI -e CMD_UBI_RESIZE \
 			-d EFI_LOADER -d TOOLS_MKEFICAPSULE -d UNIT_TEST -d UPL -d CMD_UPL \
-			-d BOOTMETH_ANDROID -d ANDROID_BOOT_IMAGE "$2" BOOTM_SIGNED_OR_FLASH
+			-d BOOTMETH_ANDROID -d ANDROID_BOOT_IMAGE "$2" BOOTM_SIGNED_OR_FLASH \
+			"$2" FIT_REQUIRE_CONFIG_SIGS
 		make -s -C "$src" O="$out" olddefconfig
 		make -s -C "$src" O="$out" -j"$(nproc)" NO_SDL=1 \
 			KCFLAGS="-I$work/include" u-boot tools
@@ -43,8 +45,10 @@ build() # <name> <BOOTM_SIGNED_OR_FLASH: -e or -d>
 }
 build on -e
 build off -d
-grep -qx 'CONFIG_BOOTM_SIGNED_OR_FLASH=y' "$work/on/.config"
-grep -qx '# CONFIG_BOOTM_SIGNED_OR_FLASH is not set' "$work/off/.config"
+for option in BOOTM_SIGNED_OR_FLASH FIT_REQUIRE_CONFIG_SIGS; do
+	grep -qx "CONFIG_$option=y" "$work/on/.config"
+	grep -qx "# CONFIG_$option is not set" "$work/off/.config"
+done
 tools="$work/on/tools"
 dtc="$work/on/scripts/dtc/dtc"
 
@@ -82,6 +86,7 @@ for owner in ours theirs; do
 	openssl req -x509 -newkey rsa:4096 -nodes -sha256 -subj "/CN=$owner" \
 		-keyout $owner/v1.key -out $owner/v1.crt 2>/dev/null
 done
+cp u-boot.dtb no-key.dtb
 "$tools/fdt_add_pubkey" -a sha256,rsa4096 -k ours -n v1 -r conf u-boot.dtb > /dev/null
 
 payload() { yes "$1" | head -c 3000 > "$1.bin"; }
@@ -188,10 +193,11 @@ boot() { echo "bootm $1 ${2:--} 3000000"; }
 
 fails=0
 count=0
+control=u-boot.dtb
 run() # <build> <expected: a payload, or refused> <name> <boot line>
 {
 	log="$work/$1-$(printf %02d "$count").log"
-	timeout 60 "$work/$1/u-boot" -d u-boot.dtb -c "$setup echo BOOT LINE; $4; echo BOOT END; md.b 4000000 4" \
+	timeout 60 "$work/$1/u-boot" -d $control -c "$setup echo BOOT LINE; $4; echo BOOT END; md.b 4000000 4" \
 		< /dev/null > "$log" 2>&1 || :
 	got=refused
 	if ! grep -q 'BOOT END' "$log"; then
@@ -203,7 +209,7 @@ run() # <build> <expected: a payload, or refused> <name> <boot line>
 	fails=$((fails + 1))
 	echo "FAILED: $3 [option $1]: want $2, got $got, see $log"
 }
-check() # <with the option> <without> <name> <boot line>
+check() # <with the options> <without> <name> <boot line>
 {
 	count=$((count + 1))
 	run on "$1" "$3" "$4"
@@ -211,7 +217,7 @@ check() # <with the option> <without> <name> <boot line>
 	echo "$1 | $2 | $3"
 }
 
-echo "with the option | without | case"
+echo "with the options | without | case"
 # A file on the stick
 check GOOD GOOD 'signed' "$(stick $K signed.itb) && $(boot $K)"
 check GOOD GOOD 'signed, verify=n' "setenv verify n; $(stick $K signed.itb) && $(boot $K)"
@@ -223,6 +229,9 @@ for file in unsigned changed otherkey; do
 done
 check refused EVIL 'unsigned, its kernel by name' "$(stick $K unsigned.itb) && $(boot $K:kernel-1)"
 check refused refused 'nodes nested 400000 deep' "$(stick $K deep.itb) && $(boot $K)"
+control=no-key.dtb
+check refused EVIL 'unsigned, and no key in U-Boot' "$(stick $K unsigned.itb) && $(boot $K)"
+control=u-boot.dtb
 check refused EVIL 'uImage' "$(stick $K stick.img) && $(boot $K)"
 check refused EVIL 'uImage, verify=n' "setenv verify n; $(stick $K stick.img) && $(boot $K)"
 check refused GOOD 'signed kernel, initrd not ours' \
