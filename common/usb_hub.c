@@ -343,11 +343,14 @@ static int usb_hub_port_reset(struct usb_device *dev, int port,
 	return 0;
 }
 
+/* Linux's PORT_INIT_TRIES: a device fresh on power can miss its first reset */
+#define PORT_INIT_TRIES		4
+
 int usb_hub_port_connect_change(struct usb_device *dev, int port)
 {
 	ALLOC_CACHE_ALIGN_BUFFER(struct usb_port_status, portsts, 1);
 	unsigned short portstatus;
-	int ret, speed;
+	int ret, speed, tries;
 
 	/* Check status */
 	ret = usb_get_port_status(dev, port + 1, portsts);
@@ -375,67 +378,77 @@ int usb_hub_port_connect_change(struct usb_device *dev, int port)
 			return -ENOTCONN;
 	}
 
-	/* Reset the port */
-	ret = usb_hub_port_reset(dev, port, &portstatus);
-	if (ret < 0) {
-		if (ret != -ENXIO)
-			printf("cannot reset port %i!?\n", port + 1);
-		return ret;
-	}
+	for (tries = 1; ; tries++) {
+		/* Reset the port */
+		ret = usb_hub_port_reset(dev, port, &portstatus);
+		if (ret < 0) {
+			if (ret != -ENXIO)
+				printf("cannot reset port %i!?\n", port + 1);
+			return ret;
+		}
 
-	switch (portstatus & USB_PORT_STAT_SPEED_MASK) {
-	case USB_PORT_STAT_SUPER_SPEED:
-		speed = USB_SPEED_SUPER;
-		break;
-	case USB_PORT_STAT_HIGH_SPEED:
-		speed = USB_SPEED_HIGH;
-		break;
-	case USB_PORT_STAT_LOW_SPEED:
-		speed = USB_SPEED_LOW;
-		break;
-	default:
-		speed = USB_SPEED_FULL;
-		break;
-	}
+		switch (portstatus & USB_PORT_STAT_SPEED_MASK) {
+		case USB_PORT_STAT_SUPER_SPEED:
+			speed = USB_SPEED_SUPER;
+			break;
+		case USB_PORT_STAT_HIGH_SPEED:
+			speed = USB_SPEED_HIGH;
+			break;
+		case USB_PORT_STAT_LOW_SPEED:
+			speed = USB_SPEED_LOW;
+			break;
+		default:
+			speed = USB_SPEED_FULL;
+			break;
+		}
 
-	/*
-	 * USB 2.0 7.1.7.5: devices must be able to accept a SetAddress()
-	 * request (refer to Section 11.24.2 and Section 9.4 respectively)
-	 * after the reset recovery time 10 ms
-	 */
-	mdelay(10);
+		/*
+		 * USB 2.0 7.1.7.5: devices must be able to accept a SetAddress()
+		 * request (refer to Section 11.24.2 and Section 9.4 respectively)
+		 * after the reset recovery time 10 ms
+		 */
+		mdelay(10);
 
 #if CONFIG_IS_ENABLED(DM_USB)
-	struct udevice *child;
+		struct udevice *child;
 
-	ret = usb_scan_device(dev->dev, port + 1, speed, &child);
+		ret = usb_scan_device(dev->dev, port + 1, speed, &child);
 #else
-	struct usb_device *usb;
+		struct usb_device *usb;
 
-	ret = usb_alloc_new_device(dev->controller, &usb);
-	if (ret) {
-		printf("cannot create new device: ret=%d", ret);
-		return ret;
-	}
+		ret = usb_alloc_new_device(dev->controller, &usb);
+		if (ret) {
+			printf("cannot create new device: ret=%d", ret);
+			return ret;
+		}
 
-	dev->children[port] = usb;
-	usb->speed = speed;
-	usb->parent = dev;
-	usb->portnr = port + 1;
-	/* Run it through the hoops (find a driver, etc) */
-	ret = usb_new_device(usb);
-	if (ret < 0) {
-		/* Woops, disable the port */
-		usb_free_device(dev->controller);
-		dev->children[port] = NULL;
-	}
+		dev->children[port] = usb;
+		usb->speed = speed;
+		usb->parent = dev;
+		usb->portnr = port + 1;
+		/* Run it through the hoops (find a driver, etc) */
+		ret = usb_new_device(usb);
+		if (ret < 0) {
+			/* Woops, disable the port */
+			usb_free_device(dev->controller);
+			dev->children[port] = NULL;
+		}
 #endif
-	if (ret < 0) {
+		if (ret >= 0)
+			return ret;
+
 		debug("hub: disabling port %d\n", port + 1);
 		usb_clear_port_feature(dev, port + 1, USB_PORT_FEAT_ENABLE);
+		if (tries == PORT_INIT_TRIES ||
+		    usb_get_port_status(dev, port + 1, portsts) < 0)
+			return ret;
+		portstatus = le16_to_cpu(portsts->wPortStatus);
+		if (!(portstatus & USB_PORT_STAT_CONNECTION) ||
+		    (portstatus & USB_PORT_STAT_OVERCURRENT))
+			return ret;
+		printf("Device on port %i did not enumerate, resetting it again\n",
+		       port + 1);
 	}
-
-	return ret;
 }
 
 static int usb_scan_port(struct usb_device_scan *usb_scan)
