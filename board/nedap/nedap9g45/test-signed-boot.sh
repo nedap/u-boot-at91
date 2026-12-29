@@ -87,7 +87,9 @@ for owner in ours theirs; do
 		-keyout $owner/v1.key -out $owner/v1.crt 2>/dev/null
 done
 cp u-boot.dtb no-key.dtb
+cp u-boot.dtb optional-key.dtb
 "$tools/fdt_add_pubkey" -a sha256,rsa4096 -k ours -n v1 -r conf u-boot.dtb > /dev/null
+"$tools/fdt_add_pubkey" -a sha256,rsa4096 -k ours -n v1 optional-key.dtb > /dev/null
 
 payload() { yes "$1" | head -c 3000 > "$1.bin"; }
 uimage() # <type> <payload> <file>
@@ -231,6 +233,8 @@ check refused EVIL 'unsigned, its kernel by name' "$(stick $K unsigned.itb) && $
 check refused refused 'nodes nested 400000 deep' "$(stick $K deep.itb) && $(boot $K)"
 control=no-key.dtb
 check refused EVIL 'unsigned, and no key in U-Boot' "$(stick $K unsigned.itb) && $(boot $K)"
+control=optional-key.dtb
+check refused EVIL 'unsigned, and a key that is not required' "$(stick $K unsigned.itb) && $(boot $K)"
 control=u-boot.dtb
 check refused EVIL 'uImage' "$(stick $K stick.img) && $(boot $K)"
 check refused EVIL 'uImage, verify=n' "setenv verify n; $(stick $K stick.img) && $(boot $K)"
@@ -259,6 +263,8 @@ check GOOD GOOD 'kernel and initrd from flash' \
 if [ -n "$ubifs" ]; then
 	check GOOD GOOD 'kernel and initrd from UBIFS' "ubifsmount ubi0:rootfs &&
 		ubifsload 0x11001000 flash.img && ubifsload 0x12001000 flash-initrd.img && $(boot $K $I)"
+	check GOOD GOOD 'a file missing from UBIFS does not load' "ubifsmount ubi0:rootfs &&
+		if ubifsload 0x11001000 missing.img; then echo READ; else $(flash $K kernel_a) && $(boot $K); fi"
 else
 	echo 'not run: ubifsload, for lack of mkfs.ubifs'
 fi
