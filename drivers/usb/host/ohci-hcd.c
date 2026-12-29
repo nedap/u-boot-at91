@@ -37,6 +37,7 @@
 
 #include <malloc.h>
 #include <memalign.h>
+#include <time.h>
 #include <usb.h>
 
 #include "ohci.h"
@@ -1218,6 +1219,38 @@ int rh_check_port_status(ohci_t *controller)
 	return res;
 }
 
+/* USB 2.0 7.1.7.5: a root hub drives at least 50 ms of reset, and PRS gives about 10 ms */
+#define ROOT_PORT_RESET_MS	50
+#define ROOT_PORT_RESET_HW_MS	10
+
+/*
+ * Build the reset from PRS pulses as Linux's root_port_reset does, leaving the last PRSC
+ * for the hub code. A port that disconnects or a PRS that never clears ends the reset.
+ */
+static void ohci_root_port_reset(ohci_t *ohci, int port)
+{
+	__u32 *portstat = &ohci->regs->roothub.portstatus[port];
+	int pulses = DIV_ROUND_UP(ROOT_PORT_RESET_MS, ROOT_PORT_RESET_HW_MS);
+	ulong start = get_timer(0);
+	__u32 temp;
+	int wait;
+
+	do {
+		for (wait = 2 * ROOT_PORT_RESET_HW_MS; wait > 0; wait--) {
+			temp = roothub_portstatus(ohci, port);
+			if (!(temp & RH_PS_PRS))
+				break;
+			udelay(500);
+		}
+		if (!wait || !(temp & RH_PS_CCS))
+			return;
+		if (temp & RH_PS_PRSC)
+			ohci_writel(RH_PS_PRSC, portstat);
+		ohci_writel(RH_PS_PRS, portstat);
+		mdelay(ROOT_PORT_RESET_HW_MS);
+	} while (get_timer(start) < ROOT_PORT_RESET_MS && --pulses > 0);
+}
+
 static int ohci_submit_rh_msg(ohci_t *ohci, struct usb_device *dev,
 	unsigned long pipe, void *buffer, int transfer_len,
 	struct devrequest *cmd)
@@ -1313,7 +1346,7 @@ pkt_print(ohci, NULL, dev, pipe, buffer, transfer_len,
 			WR_RH_PORTSTAT(RH_PS_PSS);  OK(0);
 		case (RH_PORT_RESET): /* BUG IN HUP CODE *********/
 			if (RD_RH_PORTSTAT & RH_PS_CCS)
-				WR_RH_PORTSTAT(RH_PS_PRS);
+				ohci_root_port_reset(ohci, wIndex - 1);
 			OK(0);
 		case (RH_PORT_POWER):
 			WR_RH_PORTSTAT(RH_PS_PPS);
