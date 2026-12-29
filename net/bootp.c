@@ -159,10 +159,11 @@ static void store_bootp_params(struct bootp_hdr *bp)
 #if defined(CONFIG_CMD_DHCP)
 	    !(dhcp_option_overload & OVERLOAD_FILE) &&
 #endif
-	    (strlen(bp->bp_file) > 0) &&
+	    bp->bp_file[0] &&
 	    !net_boot_file_name_explicit) {
+		/* bp_file need not end in a NUL: read at most its own bytes */
 		copy_filename(net_boot_file_name, bp->bp_file,
-			      sizeof(net_boot_file_name));
+			      sizeof(bp->bp_file) + 1);
 	}
 
 	debug("net_boot_file_name: %s\n", net_boot_file_name);
@@ -850,28 +851,39 @@ static void dhcp_process_options(uchar *popt, uchar *end)
 #endif
 
 	while (popt < end && *popt != 0xff) {
+		if (*popt == 0) {	/* Pad omits len byte */
+			popt++;
+			continue;
+		}
+		if (end - popt < 2 || end - popt - 2 < popt[1])
+			break;		/* option runs past the end */
 		oplen = *(popt + 1);
 		switch (*popt) {
-		case 0:
-			oplen = -1; /* Pad omits len byte */
-			break;
 		case 1:
+			if (oplen < 4)
+				break;
 			net_copy_ip(&net_netmask, (popt + 2));
 			break;
 #if defined(CONFIG_CMD_SNTP) && defined(CONFIG_BOOTP_TIMEOFFSET)
 		case 2:		/* Time offset	*/
+			if (oplen < 4)
+				break;
 			to_ptr = &net_ntp_time_offset;
 			net_copy_u32((u32 *)to_ptr, (u32 *)(popt + 2));
 			net_ntp_time_offset = ntohl(net_ntp_time_offset);
 			break;
 #endif
 		case 3:
+			if (oplen < 4)
+				break;
 			net_copy_ip(&net_gateway, (popt + 2));
 			break;
 		case 6:
+			if (oplen < 4)
+				break;
 			net_copy_ip(&net_dns_server, (popt + 2));
 #if defined(CONFIG_BOOTP_DNS2)
-			if (*(popt + 1) > 4)
+			if (oplen >= 8)
 				net_copy_ip(&net_dns_server2, (popt + 2 + 4));
 #endif
 			break;
@@ -901,18 +913,26 @@ static void dhcp_process_options(uchar *popt, uchar *end)
 			break;
 #if defined(CONFIG_CMD_SNTP) && defined(CONFIG_BOOTP_NTPSERVER)
 		case 42:	/* NTP server IP */
+			if (oplen < 4)
+				break;
 			net_copy_ip(&net_ntp_server, (popt + 2));
 			break;
 #endif
 		case 51:
+			if (oplen < 4)
+				break;
 			net_copy_u32(&dhcp_leasetime, (u32 *)(popt + 2));
 			break;
 		case 52:
+			if (oplen < 1)
+				break;
 			dhcp_option_overload = popt[2];
 			break;
 		case 53:	/* Ignore Message Type Option */
 			break;
 		case 54:
+			if (oplen < 4)
+				break;
 			net_copy_ip(&dhcp_server_ip, (popt + 2));
 			break;
 		case 58:	/* Ignore Renewal Time Option */
@@ -959,11 +979,15 @@ static void dhcp_process_options(uchar *popt, uchar *end)
 	}
 }
 
-static void dhcp_packet_process_options(struct bootp_hdr *bp)
+static void dhcp_packet_process_options(struct bootp_hdr *bp, uchar *pkt_end)
 {
 	uchar *popt = (uchar *)&bp->bp_vend[4];
-	uchar *end = popt + BOOTP_HDR_SIZE;
+	uchar *end = (uchar *)bp->bp_vend + OPT_FIELD_SIZE;
 
+	if (pkt_end < end)
+		end = pkt_end;
+	if (end < popt)
+		return;		/* no room for the magic cookie */
 	if (net_read_u32((u32 *)&bp->bp_vend[0]) != htonl(BOOTP_VENDOR_MAGIC))
 		return;
 
@@ -990,20 +1014,21 @@ static void dhcp_packet_process_options(struct bootp_hdr *bp)
 
 static int dhcp_message_type(unsigned char *popt, unsigned char *end)
 {
-	if (net_read_u32((u32 *)popt) != htonl(BOOTP_VENDOR_MAGIC))
+	if (end - popt < 4 ||
+	    net_read_u32((u32 *)popt) != htonl(BOOTP_VENDOR_MAGIC))
 		return -1;
 
 	popt += 4;
 	while (popt < end && *popt != 0xff) {
-		if (*popt == 53)	/* DHCP Message Type */
-			return *(popt + 2);
-		if (*popt == 0)	{
-			/* Pad */
+		if (*popt == 0) {	/* Pad */
 			popt += 1;
-		} else {
-			/* Scan through all options */
-			popt += *(popt + 1) + 2;
+			continue;
 		}
+		if (end - popt < 2 || end - popt - 2 < popt[1])
+			return -1;	/* option runs past the end */
+		if (*popt == 53)	/* DHCP Message Type */
+			return popt[1] >= 1 ? popt[2] : -1;
+		popt += popt[1] + 2;
 	}
 	return -1;
 }
@@ -1115,7 +1140,7 @@ static void dhcp_handler(uchar *pkt, unsigned dest, struct in_addr sip,
 				debug("got BOOTP response; transitioning to BOUND\n");
 				goto dhcp_got_bootp;
 			}
-			dhcp_packet_process_options(bp);
+			dhcp_packet_process_options(bp, (uchar *)pkt + len);
 			if (CONFIG_IS_ENABLED(EFI_LOADER) &&
 			    IS_ENABLED(CONFIG_NETDEVICES))
 				efi_net_set_dhcp_ack(pkt, len);
@@ -1142,7 +1167,7 @@ static void dhcp_handler(uchar *pkt, unsigned dest, struct in_addr sip,
 
 		if (dhcp_message_type((u8 *)bp->bp_vend, (u8 *)pkt + len) == DHCP_ACK) {
 dhcp_got_bootp:
-			dhcp_packet_process_options(bp);
+			dhcp_packet_process_options(bp, (uchar *)pkt + len);
 			/* Store net params from reply */
 			store_net_params(bp);
 			dhcp_state = BOUND;
